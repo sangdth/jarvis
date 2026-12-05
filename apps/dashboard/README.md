@@ -4,7 +4,7 @@ A single-binary, fullscreen terminal dashboard for Jarvis's brain (`apps/brain`)
 machine inside Ghostty (or any truecolor terminal) and to be readable over Tailscale SSH from a laptop or phone.
 It is one of the three apps in this repository; it never writes state, only reads it and calls the brain's API.
 
-```
+```text
 ┌ header ─────────────────────────────────────────────┐┌ 5 X-RAY ── mic ███████░░░ -17dB ┐
 │ JARVIS [AUTONOMOUS] voice VOICE  ear local  ● live  ││ turn #t42 · 14 stages · done    │
 │ budget ████░░░░░░░░░░░░░░░░ $15.76 / $200.00 (8%)   ││ heard  check why auth fails     │
@@ -46,11 +46,11 @@ macos-non-native-fullscreen = true
 
 ## Data planes
 
-| Plane | Source | Why |
-| :--- | :--- | :--- |
-| Durable | `state.db` opened `SQLITE_OPEN_READ_ONLY`, polled every 700 ms | Never blocks the daemon's WAL writers; survives daemon restarts |
-| Durable | `sessions/**/*.jsonl` tailed by byte offset | Full prompt / tool-call / result transcripts |
-| Live | `GET /v1/telemetry/events` (SSE, auto-reconnect) | Every stage of a voice turn (`voice.*`), the brain's route, phase transitions, `board.ts` RPC calls, streaming `pi` cost |
+| Plane   | Source                                                         | Why                                                                                                                      |
+| :------ | :------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| Durable | `state.db` opened `SQLITE_OPEN_READ_ONLY`, polled every 700 ms | Never blocks the daemon's WAL writers; survives daemon restarts                                                          |
+| Durable | `sessions/**/*.jsonl` tailed by byte offset                    | Full prompt / tool-call / result transcripts                                                                             |
+| Live    | `GET /v1/telemetry/events` (SSE, auto-reconnect)               | Every stage of a voice turn (`voice.*`), the brain's route, phase transitions, `board.ts` RPC calls, streaming `pi` cost |
 
 The dashboard never writes to `state.db`. Operator actions go through the authenticated loopback API
 (`/v1/ask`, `/v1/outbox/{id}/resolve`, `/v1/runs/{id}/stop`).
@@ -65,23 +65,23 @@ device from reading a code out of it.
 
 ## Keys
 
-| Key | Action |
-| :--- | :--- |
-| `q` / `Ctrl-c` | quit |
-| `?` | keybinding overlay |
-| `Tab`, `1`–`5` | focus Flow / Payload / Tasks / Ledger / X-Ray & Logs |
-| `z` | zoom the focused pane to the full body |
-| `j`/`k`, `g`/`G`, `PgUp`/`PgDn` | move selection / scroll |
-| `[` / `]` | switch ledger tabs |
-| `p` | cycle the payload tab: Voice Ctx · Runner · Retell |
-| `v` / `b` / `e` / `A` | log filter: voice · brain · errors · all |
-| `f` | toggle live follow on the newest turn |
-| `Enter` | inspect a flow node · cycle the payload · open skill/task detail · load an attempt's transcript |
-| `a` / `r` | approve / reject the selected queued outbox approval |
-| `m` | toggle `ASSIST` ↔ `AUTONOMOUS` |
-| `x` | stop the active run |
-| `:` | send a natural-language instruction to `/v1/ask` |
-| `y` | copy the focused content to the macOS clipboard |
+| Key                             | Action                                                                                          |
+| :------------------------------ | :---------------------------------------------------------------------------------------------- |
+| `q` / `Ctrl-c`                  | quit                                                                                            |
+| `?`                             | keybinding overlay                                                                              |
+| `Tab`, `1`–`5`                  | focus Flow / Payload / Tasks / Ledger / X-Ray & Logs                                            |
+| `z`                             | zoom the focused pane to the full body                                                          |
+| `j`/`k`, `g`/`G`, `PgUp`/`PgDn` | move selection / scroll                                                                         |
+| `[` / `]`                       | switch ledger tabs                                                                              |
+| `p`                             | cycle the payload tab: Voice Ctx · Runner · Retell                                              |
+| `v` / `b` / `e` / `A`           | log filter: voice · brain · errors · all                                                        |
+| `f`                             | toggle live follow on the newest turn                                                           |
+| `Enter`                         | inspect a flow node · cycle the payload · open skill/task detail · load an attempt's transcript |
+| `a` / `r`                       | approve / reject the selected queued outbox approval                                            |
+| `m`                             | toggle `ASSIST` ↔ `AUTONOMOUS`                                                                  |
+| `x`                             | stop the active run                                                                             |
+| `:`                             | send a natural-language instruction to `/v1/ask`                                                |
+| `y`                             | copy the focused content to the macOS clipboard                                                 |
 
 ## Diagnostics
 
@@ -95,15 +95,15 @@ pane and modal can be rendered headlessly.
 
 ## Layout of the source
 
-| File | Responsibility |
-| :--- | :--- |
-| `src/main.rs` | terminal setup, worker threads, event loop, `--render-check` / `--selftest` |
-| `src/config.rs` | `JARVIS_HOME/brain` (or `$BRAIN_HOME`) + the shared `.env` / `brain_token` |
-| `src/db.rs` | read-only SQLite snapshot loader |
-| `src/http.rs` | loopback HTTP client + chunked-aware SSE reader |
-| `src/session.rs` | incremental JSONL tailer and `pi` turn parser |
-| `src/app.rs` | state, event application, key handling, operator actions |
-| `src/ui/` | header/footer/modals, the flow map, the turn x-ray, the payload tabs, the log firehose, tasks, ledger |
+| File             | Responsibility                                                                                        |
+| :--------------- | :---------------------------------------------------------------------------------------------------- |
+| `src/main.rs`    | terminal setup, worker threads, event loop, `--render-check` / `--selftest`                           |
+| `src/config.rs`  | `JARVIS_HOME/brain` (or `$BRAIN_HOME`) + the shared `.env` / `brain_token`                            |
+| `src/db.rs`      | read-only SQLite snapshot loader                                                                      |
+| `src/http.rs`    | loopback HTTP client + chunked-aware SSE reader                                                       |
+| `src/session.rs` | incremental JSONL tailer and `pi` turn parser                                                         |
+| `src/app.rs`     | state, event application, key handling, operator actions                                              |
+| `src/ui/`        | header/footer/modals, the flow map, the turn x-ray, the payload tabs, the log firehose, tasks, ledger |
 
 ## Tests
 
