@@ -122,21 +122,22 @@ Choices that look like bugs but were made on purpose, with their known limits. R
   `0.0.0.0:8643`, auth rules in the gateway bullet above), and `/v1/status`, `/v1/board`, `/v1/tasks`, `/v1/mode` and
   `/v1/restart` mean a client never reads SQLite or the filesystem. Limits: a wildcard bind is reached over loopback on
   the same Mac, which both the Python and Rust clients handle.
-- **Native workspaces, one task runner — not Bazel/Buck/Pants.** `uv` and `cargo` keep their own lockfiles, caches and
-  native linking (MLX, sherpa-onnx, pyobjc, rusqlite), and `just` is the one entry point (`just test`, `just lint`,
-  `just build`). Limits: there is no single cross-language dependency graph or remote cache, so a change to a shared
-  schema is coordinated by the `schemas/` table and the commit, not enforced by a build tool. Revisit (moon/Nx, or
-  Bazel) only if the repo grows to many apps with heavy CI fan-out.
-- **Two optional compiled artifacts: the dashboard and Connect.** `cargo build --release --workspace` builds
-  `target/release/jarvis-dashboard` (found by `jarvis dashboard`), and `sh apps/connect/build.sh` builds
-  `target/connect/Jarvis.app.zip` (served at `/Jarvis.app.zip`). `jarvis start` rebuilds both when their toolchains
-  (`cargo`, `swiftc`) are installed. Limits: Python code is live as written, while Rust and Swift edits need a rebuild;
-  neither artifact is required for the voice or brain to run.
+- **Native workspaces, one task runner — not Bazel/Buck/Pants.** `uv` and `pnpm` keep their own lockfiles and caches,
+  and `just` is the one entry point (`just test`, `just lint`, `just build`). Limits: there is no single
+  cross-language dependency graph or remote cache, so a change to a shared schema is coordinated by the `schemas/`
+  table and the commit, not enforced by a build tool. Revisit (moon/Nx, or Bazel) only if the repo grows to many apps
+  with heavy CI fan-out.
+- **Two optional built artifacts: the web dashboard and Connect.** `pnpm --dir apps/dashboard build` builds
+  `apps/dashboard/.next` (supervised on `:8644` and opened by `jarvis dashboard`), and `sh apps/connect/build.sh`
+  builds `target/connect/Jarvis.app.zip` (served at `/Jarvis.app.zip`). `jarvis start` rebuilds both when their
+  toolchains (`pnpm`, `swiftc`) are installed, and Seatbelt blocks workers from dialing `:8644` alongside `:8643` and
+  `:3773`. Limits: Python code is live as written, while Next.js and Swift edits need a rebuild; neither artifact is
+  required for the voice or brain to run, and over plain HTTP on a LAN/Tailscale link the dashboard's `HttpOnly`
+  cookie relies on Tailscale encryption rather than TLS.
 - **`schemas/` documents contracts; the canonical files stay in their apps.** `schema.sql` stays in the Python package
-  (the daemon reads it as package data at startup) and `openapi.json` describes the one gateway (HTTP, SSE, and the
-  `/ws` relay). Limits: the
-  Rust side queries tables by hand, so a column rename still needs a matching change in `apps/dashboard/src/db.rs`; a
-  contract test on each side is what catches it.
+  (the daemon reads it as package data at startup) and `openapi.json` describes the gateway (HTTP, SSE, and the `/ws`
+  relay). Limits: a response shape change in `server.py` still needs a matching update in `apps/dashboard/lib/types.ts`;
+  contract tests on both sides catch drift.
 
 - **The brain's memory is files, and only the offline Improver writes the top layer.** `INSTRUCTIONS.md` is the
   owner's and read-only to workers; `memory/MEMORY.md` is a <=150-line index injected with

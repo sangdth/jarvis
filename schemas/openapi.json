@@ -919,8 +919,8 @@
     },
     "/v1/board": {
       "get": {
-        "summary": "The full board in one body: state, tasks, attempts, skills, outbox",
-        "description": "What a remote dashboard draws, with no direct SQLite access.",
+        "summary": "The full board in one body: state, tasks, attempts, skills, outbox, counts, db_health",
+        "description": "What the dashboard draws, with no direct SQLite access.",
         "responses": {
           "200": {
             "description": "Board snapshot",

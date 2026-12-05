@@ -22,10 +22,9 @@ Run from the repository root. `jarvis …` is the documented surface; `brain.cli
 - Self-improving skill reflection: `jarvis improve`
 - `launchd` plist: `uv run python -m brain.cli launchd` (`--install` writes it; `jarvis start` does both)
 - Update the checkout and restart: `git pull` then `jarvis start`
-- Dashboard: `jarvis dashboard` (Rust, `apps/dashboard`; build once with `cargo build --release --workspace`)
-- Lint & types: `uv run ruff check src apps packages tests` and `uv run mypy` (whole repo, one config)
-- Tests: `uv run pytest` (this app's suite is `apps/brain/tests`); dashboard: `cargo test --workspace`
-  and `cargo clippy --workspace --all-targets -- -D warnings`
+- Dashboard: `jarvis dashboard` (Next.js + Pipecat UI, `apps/dashboard`; build with `pnpm --dir apps/dashboard build`)
+- Lint & types: `uv run ruff check src apps packages tests`, `uv run mypy`, and `pnpm --dir apps/dashboard check`
+- Tests: `uv run pytest` (this app's suite is `apps/brain/tests`); dashboard: `pnpm --dir apps/dashboard test`
 
 ## Architecture & Rules
 
@@ -59,8 +58,8 @@ Run from the repository root. `jarvis …` is the documented surface; `brain.cli
   topic or active tasks, the Planner sets `mode='ASSIST'` and `ready=true`; if unsure when to resolve it, the
   Planner asks the owner first. In `ASSIST` too, once a day after `nightly_reflect_hour` (03:00 local) with at
   least 5 unreflected traces, the reconciler runs the Improver over the durable digest; harness proposals still
-  land as `draft` unless `AUTONOMOUS_HARNESS_UPGRADES=true`. The dashboard reads these tables directly, read-only:
-  a column it draws must not change shape without `apps/dashboard/src/db.rs`.
+  land as `draft` unless `AUTONOMOUS_HARNESS_UPGRADES=true`. The web dashboard reads board state through `/v1/board`,
+  `/v1/status`, and `/v1/traces`: response shapes must stay in sync with `apps/dashboard/lib/types.ts`.
 - **One orchestrator, several runners (`orchestrator.py` + `runners/`):**
   - `BrainOrchestrator.route` turns one interactive request into one runner call: a `Mode`/brief/improve/task
     command is handled in code first; a pinned `jarvis connect` session bypasses the router; otherwise one cheap
@@ -134,16 +133,16 @@ Run from the repository root. `jarvis …` is the documented surface; `brain.cli
     (`UpToDate | FastForward | LocalAhead | Diverged`). The worktree is based on `origin/master` unless local `HEAD`
     has genuinely unpublished commits ahead of it; a diverged checkout is refused with a `blocker` outbox item rather
     than resetting anything backwards.
-  - Every self build must pass `self_upgrade_verify_cmd` (`ruff`, `mypy`, `pytest`, `brain self-check`, plus `cargo test`
-    for the dashboard when cargo is on PATH) **plus** the pre-edit baseline suites (`tests/`, `apps/*/tests/`) against
+  - Every self build must pass `self_upgrade_verify_cmd` (`ruff`, `mypy`, `pytest`, `brain self-check`, plus
+    `pnpm --dir apps/dashboard check` when `pnpm` is on PATH) **plus** the pre-edit baseline suites (`tests/`, `apps/*/tests/`) against
     the candidate worktree. Voice and router edits also run `scripts/bench_intent.py 1` (≥97%),
     `scripts/bench_routing.py 1` (≥95%, `jarvis_voice/{prompts,agent_tools,orchestrator}.py`),
     `scripts/bench_voice_prompts.py --split held_in`, and `scripts/bench_brain_route.py 1 --split held_in` (≥95%,
     p50 ≤ 800 ms, `brain/orchestrator.py`), plus sealed `evals/held_out/` regression and Pareto checks from the checkout.
-  - Edits touching `PROTECTED_SELF_PATHS` (`pyproject.toml`, `uv.lock`, `Cargo.*`, `brain/{config,reconciler,sandbox,server,traces,evals,upgrade}.py`, `board.ts`, `jarvis_core/{devices,home,settings}.py`, `jarvis_voice/{agent_tools,config,remote_audio,voice_gates}.py`, `jarvis/{cli,supervisor}.py`, `scripts/bench_*.py`), or
+  - Edits touching `PROTECTED_SELF_PATHS` (`pyproject.toml`, `uv.lock`, `apps/dashboard/{package.json,pnpm-lock.yaml,next.config.ts,lib/server/auth.ts}`, `brain/{config,reconciler,sandbox,server,traces,evals,upgrade}.py`, `board.ts`, `jarvis_core/{devices,home,settings}.py`, `jarvis_voice/{agent_tools,config,remote_audio,voice_gates}.py`, `jarvis/{cli,supervisor}.py`, `scripts/bench_*.py`), or
     modifying/deleting existing files under `tests/`, pin `approved_sha` on `origin/brain/<task_id>` and require owner
     approval before applying. Verified upgrades record `last_good_sha` in `system_state`, update the checkout (`uv sync`
-    and `cargo build --release` when Rust changed), flush speech, and shut down cleanly for `launchd` respawn; probation
+    and `pnpm --dir apps/dashboard build` when `apps/dashboard/` changed), flush speech, and shut down cleanly for `launchd` respawn; probation
     clears `last_good_sha` once post-upgrade runs succeed, or rolls back after 2 consecutive failures.
   - **Loud divergence handling:** `_apply_self_upgrade` refuses a diverged checkout (blocker outbox) and refuses a
     candidate that is not a descendant of the current `origin/master`; a rejected final `git push origin HEAD:master`
@@ -179,7 +178,7 @@ Run from the repository root. `jarvis …` is the documented surface; `brain.cli
   bootstrap (`/client.py`, `/Jarvis.app.zip`, `/install-app`, `POST /v1/pair/request`, `POST /v1/pair`) are open without
   a token; paired device secrets work only on `GET /v1/status` and `/ws`, and every other route requires the owner token.
   Any authenticated route accepts `Authorization: Bearer`, `?token=`, or `X-Jarvis-Token` (`schemas/openapi.json`).
-- **Fullscreen dashboard (`apps/dashboard` + `telemetry.py`):**
+- **Web dashboard (`apps/dashboard` + `telemetry.py`):**
   - `TelemetryHub` is a dependency-free in-memory ring buffer (2000 events) that fans out transient events
     (`http.inbound`, `run.status`, `approval.*`, `reconciler.phase`, `board.rpc`, `pi.progress`,
     `attempt.finished`, `heartbeat`, `pair.*`, `brain.route`) plus the voice's turn stages (`voice.stt`,
@@ -188,9 +187,9 @@ Run from the repository root. `jarvis …` is the documented surface; `brain.cli
     `GET /v1/telemetry/events`; publishing can never fail a worker run. The voice's half is
     `apps/voice/src/jarvis_voice/telemetry.py`, bound to this hub by `src/jarvis/supervisor.py` and a no-op when the
     voice runs alone.
-  - `apps/dashboard` (`jarvis-dashboard`, Rust + Ratatui, launched with `jarvis dashboard`) reads `state.db` **read-only** on its own
-    connection, tails `sessions/**/*.jsonl` by byte offset, and reconnects to the SSE stream automatically, so the
-    dashboard survives daemon restarts and never blocks WAL writers.
-  - Operator actions from the dashboard are ordinary authenticated API calls: `POST /v1/outbox/{id}/resolve`
-    (approve/reject queued outbox items), `POST /v1/ask` (mode toggle, free-form instruction), and
-    `POST /v1/runs/{id}/stop`. The dashboard has no write path into `state.db` or `worktrees/`.
+  - `apps/dashboard` (Next.js + Pipecat UI, supervised on `DASHBOARD_PORT=8644` and opened with `jarvis dashboard`)
+    gates browsers with an `HttpOnly` HMAC cookie, proxies `/v1/*` and `/v1/telemetry/events` server-to-server, and
+    reads confined `JARVIS_HOME` files (`SOUL.md`, `speakers.json`, `sessions/**/*.jsonl`, `memory/progress/*.md`,
+    `logs/jarvis.err.log`). Seatbelt blocks workers from dialing `:8644`.
+  - Operator actions from the dashboard are ordinary authenticated API calls: `POST /v1/outbox/{id}/resolve`,
+    `POST /v1/mode`, `POST /v1/ask`, and `POST /v1/runs/{id}/stop`. The dashboard never writes to `state.db` or `worktrees/`.

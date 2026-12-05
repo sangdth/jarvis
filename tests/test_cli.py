@@ -203,33 +203,120 @@ class ServiceTest(unittest.TestCase):
         boot.assert_called_once_with()
 
     def test_the_dashboard_is_skipped_when_there_is_no_terminal(self) -> None:
-        # `jarvis start` over ssh: the restart worked, so it must not exit nonzero because a dashboard cannot open.
-        with patch.object(cli, "dashboard_binary", return_value=Path("/tmp/jarvis-dashboard")), \
+        # `jarvis start` over ssh: the restart worked, so it must not exit nonzero because a browser cannot open.
+        with patch.object(cli, "_dashboard_answering", return_value=True), \
                 patch.object(cli.sys.stdout, "isatty", return_value=False), \
-                patch.object(cli.subprocess, "call") as call, patch("builtins.print"):
+                patch("jarvis_core.net.advertised_hosts", return_value=["mini.local"]), \
+                patch.object(cli.subprocess, "run") as run, patch("builtins.print") as printed:
             self.assertEqual(cli.run_dashboard([]), 0)
-        call.assert_not_called()
+        run.assert_not_called()
+        self.assertIn("http://mini.local:8644", printed.call_args[0][0])
 
-    def test_stale_dashboard_binary_is_rebuilt_on_dashboard(self) -> None:
+    def test_run_dashboard_opens_ticket_url_on_macos_tty_and_fails_when_stopped(self) -> None:
+        with patch.object(cli, "_dashboard_answering", return_value=True), \
+                patch.object(cli.sys.stdout, "isatty", return_value=True), \
+                patch.object(cli.sys, "platform", "darwin"), \
+                patch.dict(cli.os.environ, {}, clear=False), \
+                patch.object(cli, "token", return_value="secret-tok"), \
+                patch("jarvis_core.net.advertised_hosts", return_value=["mini.local"]), \
+                patch.object(cli.subprocess, "run") as run, patch("builtins.print"):
+            cli.os.environ.pop("SSH_CONNECTION", None)
+            self.assertEqual(cli.run_dashboard([]), 0)
+        opened = run.call_args[0][0]
+        self.assertEqual(opened[0], "open")
+        self.assertIn("http://127.0.0.1:8644/api/auth/callback?ticket=", opened[1])
+
+        with patch.object(cli, "_dashboard_answering", return_value=False), \
+                patch.object(cli, "launchd_loaded", return_value=False), \
+                patch.object(cli, "lock_owner", return_value=None), \
+                patch.object(cli, "dashboard_stale", return_value=False), \
+                patch.object(cli.subprocess, "run") as run, patch("builtins.print"):
+            self.assertEqual(cli.run_dashboard([]), 1)
+        run.assert_not_called()
+
+    def test_mint_dashboard_ticket_matches_hmac_contract(self) -> None:
+        import hashlib
+        import hmac
+        import time
+
+        before = int(time.time())
+        ticket = cli.mint_dashboard_ticket("my-secret", ttl_s=30)
+        after = int(time.time())
+        parts = ticket.split(".")
+        self.assertEqual(len(parts), 3)
+        exp_str, nonce, sig = parts
+        self.assertTrue(exp_str.isdigit())
+        exp = int(exp_str)
+        self.assertGreaterEqual(exp, before + 30)
+        self.assertLessEqual(exp, after + 30)
+        self.assertEqual(len(nonce), 32)
+        self.assertEqual(nonce, nonce.lower())
+        expected = hmac.new(
+            b"my-secret",
+            f"ticket:{exp}:{nonce}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        self.assertEqual(sig, expected)
+
+    def test_stale_dashboard_build_is_detected_from_sources(self) -> None:
         import os
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            cargo_toml = root / "Cargo.toml"
-            cargo_toml.write_text("[workspace]\n")
-            src = root / "apps" / "dashboard" / "src"
-            src.mkdir(parents=True)
-            rs = src / "main.rs"
-            rs.write_text("fn main() {}\n")
-            binary = root / "target" / "release" / "jarvis-dashboard"
-            binary.parent.mkdir(parents=True)
-            binary.write_bytes(b"old")
-            os.utime(cargo_toml, (100.0, 100.0))
-            os.utime(binary, (100.0, 100.0))
-            os.utime(rs, (200.0, 200.0))
-            self.assertTrue(cli.dashboard_stale(binary, root))
-            os.utime(binary, (300.0, 300.0))
-            self.assertFalse(cli.dashboard_stale(binary, root))
+            dash = root / "apps" / "dashboard"
+            (dash / "app").mkdir(parents=True)
+            pkg = dash / "package.json"
+            pkg.write_text('{"name": "dashboard"}\n')
+            page = dash / "app" / "page.tsx"
+            page.write_text("export default function Page() { return null; }\n")
+            self.assertTrue(cli.dashboard_stale(root))
+
+            build_id = dash / ".next" / "BUILD_ID"
+            build_id.parent.mkdir(parents=True)
+            build_id.write_text("build-1\n")
+            os.utime(pkg, (100.0, 100.0))
+            os.utime(build_id, (100.0, 100.0))
+            os.utime(page, (200.0, 200.0))
+            self.assertTrue(cli.dashboard_stale(root))
+            os.utime(build_id, (300.0, 300.0))
+            self.assertFalse(cli.dashboard_stale(root))
+
+    def test_build_dashboard_runs_pnpm_install_and_build(self) -> None:
+        calls: list[list[str]] = []
+        done = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dash = root / "apps" / "dashboard"
+            dash.mkdir(parents=True)
+            (dash / "package.json").write_text('{"name": "dashboard"}\n')
+            with patch.object(cli, "workspace_root", return_value=root), \
+                    patch("jarvis.supervisor.find_pnpm", return_value="/fake/pnpm"), \
+                    patch("jarvis.supervisor.find_node", return_value="/fake/node"), \
+                    patch.object(cli.subprocess, "run", side_effect=lambda cmd, **_k: calls.append(cmd) or done):
+                cli.build_dashboard()
+            self.assertEqual(
+                calls,
+                [
+                    ["/fake/pnpm", "--dir", str(dash), "install", "--frozen-lockfile"],
+                    ["/fake/pnpm", "--dir", str(dash), "build"],
+                ],
+            )
+
+    def test_sandbox_denies_outbound_to_dashboard_port(self) -> None:
+        from brain.sandbox import build_ephemeral_sandbox_profile, build_sandbox_profile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            profile = build_sandbox_profile(
+                base / "wt", base / "sess", base / "notes", home_dir=base / "home", dashboard_port=9644
+            )
+            self.assertIn('(remote tcp "*:8643")', profile)
+            self.assertIn('(remote tcp "*:8644")', profile)
+            self.assertIn('(remote tcp "*:9644")', profile)
+            self.assertIn('(remote tcp "*:3773")', profile)
+
+            eph = build_ephemeral_sandbox_profile(base / "work", home_dir=base / "home")
+            self.assertIn('(remote tcp "*:8644")', eph)
 
     def test_restart_keeps_the_mode_already_installed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -322,16 +409,71 @@ class SupervisorAndRollbackTest(unittest.IsolatedAsyncioTestCase):
 
                 import socket
 
-                with socket.socket() as s:
+                with socket.socket() as s, socket.socket() as s2:
                     s.bind(("127.0.0.1", 0))
                     free_port = s.getsockname()[1]
+                    s2.bind(("127.0.0.1", 0))
+                    free_dash_port = s2.getsockname()[1]
 
                 with patch.object(brain_settings, "home_dir", home / "brain"), \
                         patch.object(brain_settings, "brain_host", "127.0.0.1"), \
                         patch.object(brain_settings, "brain_port", free_port), \
+                        patch.object(brain_settings, "dashboard_host", "127.0.0.1"), \
+                        patch.object(brain_settings, "dashboard_port", free_dash_port), \
                         patch.object(brain_settings, "brain_api_key", tok), \
                         patch("jarvis_voice.main.run_pipecat_harness", side_effect=fake_voice):
                     await asyncio.wait_for(supervisor.start_all(), timeout=5.0)
+
+    async def test_supervisor_starts_and_cleanly_terminates_dashboard_subprocess(self) -> None:
+        import asyncio
+        import os
+
+        from brain.config import Settings
+        from jarvis import supervisor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            dash = root / "apps" / "dashboard"
+            (dash / ".next").mkdir(parents=True)
+            (dash / ".next" / "BUILD_ID").write_text("b1\n", encoding="utf-8")
+            next_bin = dash / "node_modules" / ".bin" / "next"
+            next_bin.parent.mkdir(parents=True)
+            next_bin.write_text(
+                "#!/bin/sh\necho \"key=${OPENROUTER_API_KEY:-empty} env=${NODE_ENV} home=${JARVIS_HOME}\"\nsleep 30\n",
+                encoding="utf-8",
+            )
+            next_bin.chmod(0o755)
+
+            cfg = Settings(
+                home_dir=home / "brain",
+                projects_dir=root / "Projects",
+                brain_api_key="tok",
+                dashboard_host="127.0.0.1",
+                dashboard_port=18644,
+            )
+            with patch.object(supervisor, "REPO_ROOT", root), \
+                    patch.object(supervisor, "JARVIS_HOME", home), \
+                    patch.object(supervisor, "find_node", return_value="/bin/sh"), \
+                    patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-secret"}, clear=False):
+                proc = await supervisor._start_dashboard(cfg)
+                self.assertIsNotNone(proc)
+                assert proc is not None
+                log_file = home / "logs" / "dashboard.log"
+                deadline = asyncio.get_running_loop().time() + 5.0
+                log_text = ""
+                while asyncio.get_running_loop().time() < deadline:
+                    if log_file.is_file():
+                        log_text = log_file.read_text(encoding="utf-8")
+                        if "env=production" in log_text:
+                            break
+                    await asyncio.sleep(0.02)
+                await supervisor._stop_dashboard(proc)
+                self.assertIsNotNone(proc.returncode)
+                self.assertTrue(log_file.is_file())
+                self.assertEqual(log_file.stat().st_mode & 0o777, 0o600)
+                self.assertIn("key=empty", log_text)
+                self.assertIn("env=production", log_text)
 
     def test_run_foreground_rolls_back_checkout_when_startup_crashes(self) -> None:
         from brain.db import BrainDB

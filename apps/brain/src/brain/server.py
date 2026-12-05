@@ -549,7 +549,8 @@ class BrainServer:
             stats = [s for s in stats if s["git_sha"].startswith(base) or s["git_sha"].startswith(head)]
         return web.json_response({"stats": stats})
 
-    def _task_dict(self, t: Any) -> dict[str, Any]:        return {
+    def _task_dict(self, t: Any) -> dict[str, Any]:
+        return {
             "id": t.id,
             "parent_id": t.parent_id,
             "kind": t.kind,
@@ -563,6 +564,8 @@ class BrainServer:
             "priority": t.priority,
             "strike_count": t.strike_count,
             "child_strategy": t.child_strategy,
+            "runner": getattr(t, "runner", "pi"),
+            "thread_id": getattr(t, "thread_id", None),
             "best_metric": t.best_metric,
             "best_branch": t.best_branch,
             "best_sha": t.best_sha,
@@ -578,6 +581,7 @@ class BrainServer:
             "role": a.role,
             "pi_session_id": a.pi_session_id,
             "session_jsonl_path": a.session_jsonl_path,
+            "thread_id": getattr(a, "thread_id", None),
             "summary": a.summary,
             "git_branch": a.git_branch,
             "git_sha": a.git_sha,
@@ -600,6 +604,7 @@ class BrainServer:
             "sha256": s.sha256,
             "status": s.status,
             "content": s.content,
+            "previous_content": getattr(s, "previous_content", None),
             "lesson": s.lesson,
             "evidence_attempt_ids": list(s.evidence_attempt_ids),
             "loads_since_update": s.loads_since_update,
@@ -782,6 +787,10 @@ class BrainServer:
     async def handle_board(self, request: web.Request) -> web.Response:
         """The full board snapshot in one body: what a remote dashboard draws, with no direct SQLite access."""
         st = self.db.get_state()
+        tasks = self.db.list_tasks()
+        attempts = self.db.list_attempts(limit=400)
+        skills = self.db.list_skills(status=None)
+        outbox = self.db.list_outbox()
         return web.json_response(
             {
                 "state": {
@@ -793,10 +802,19 @@ class BrainServer:
                     "upgrade_runs": st.upgrade_runs,
                     "upgrade_failures": st.upgrade_failures,
                 },
-                "tasks": [self._task_dict(t) for t in self.db.list_tasks()],
-                "attempts": [self._attempt_dict(a) for a in self.db.list_attempts(limit=400)],
-                "skills": [self._skill_dict(s) for s in self.db.list_skills(status=None)],
-                "outbox": [self._outbox_dict(o) for o in self.db.list_outbox()],
+                "tasks": [self._task_dict(t) for t in tasks],
+                "attempts": [self._attempt_dict(a) for a in attempts],
+                "skills": [self._skill_dict(s) for s in skills],
+                "outbox": [self._outbox_dict(o) for o in outbox],
+                "counts": {
+                    "tasks": len(tasks),
+                    "attempts": len(attempts),
+                    "skills_active": sum(1 for s in skills if s.status == "active"),
+                    "skills_total": len(skills),
+                    "outbox_queued": self.db.count_outbox(status="queued"),
+                    "approvals_queued": self.db.count_outbox(status="queued", kind="approval_request"),
+                },
+                "db_health": self.db.db_health(),
             }
         )
 
@@ -1010,7 +1028,7 @@ class BrainServer:
         return resp
 
     async def handle_telemetry_events(self, request: web.Request) -> web.StreamResponse:
-        """SSE stream of transient daemon telemetry for the Ratatui dashboard (`jarvis dashboard`)."""
+        """SSE stream of transient daemon telemetry for the web dashboard (`jarvis dashboard`)."""
         resp = web.StreamResponse(
             status=200,
             reason="OK",

@@ -14,7 +14,7 @@ It needs no setup of its own: `jarvis` runs it with the voice in one process on 
 jarvis                      # the voice and the brain together, in this terminal
 jarvis start                # 24/7: launchd keeps this checkout running, and how you restart after an edit
 jarvis status               # version, uptime, mode, spend today, tasks, voice
-jarvis dashboard            # the dashboard (cargo build --release --workspace first)
+jarvis dashboard            # open the web dashboard (`pnpm --dir apps/dashboard build` first)
 ```
 
 From the voice: "add a goal for ...", "what happened overnight", "switch to autonomous mode", "morning brief".

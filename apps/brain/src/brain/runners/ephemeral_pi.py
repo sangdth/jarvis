@@ -135,6 +135,7 @@ class EphemeralPiRunner:
                 work_dir=work_dir,
                 home_dir=self.cfg.home_dir,
                 brain_port=self.cfg.brain_port,
+                dashboard_port=self.cfg.dashboard_port,
                 enabled=self.cfg.sandbox_enabled,
             )
             env = self._env(work_dir)

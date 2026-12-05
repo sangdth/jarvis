@@ -5,28 +5,29 @@ set shell := ["bash", "-c"]
 default:
     @just --list
 
-# Python and Rust dependencies, one lockfile each. The only "build" there is: the checkout is the runtime.
+# Python and web dashboard dependencies, one lockfile each.
 sync:
     uv sync
-    cargo fetch
+    pnpm --dir apps/dashboard install --frozen-lockfile
 
-# Every suite: the CLI, the voice harness, the brain, and the dashboard.
+# Every suite: the CLI, the voice harness, the brain, and the web dashboard.
 test:
     uv run pytest -q
-    cargo test --workspace
+    pnpm --dir apps/dashboard test
 
 lint:
     uv run ruff check src apps packages tests scripts
     uv run mypy
-    cargo clippy --workspace --all-targets -- -D warnings
+    pnpm --dir apps/dashboard lint
+    pnpm --dir apps/dashboard typecheck
 
 fmt:
     uv run ruff check --fix src apps packages tests scripts
-    cargo fmt --all
+    pnpm --dir apps/dashboard format
 
-# The dashboard and the Connect app (the one compiled artifact per language; Python is live as written).
+# The web dashboard and the Connect app (Python is live as written).
 build:
-    cargo build --release --workspace
+    pnpm --dir apps/dashboard build
     sh apps/connect/build.sh
 
 # The Connect app alone: Jarvis.app, served at /Jarvis.app.zip.

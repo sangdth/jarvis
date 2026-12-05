@@ -3,11 +3,8 @@
 [tools]
 python = "3.12"
 uv = "latest"
-rust = "stable"
-# The Pi and Meet extensions are TypeScript/JavaScript; a React client would live in `apps/web`.
 node = "22"
 pnpm = "latest"
-# go = "latest"  # when a Go service or client arrives (then a root `go.work`)
 
 [tasks.sync]
 run = "just sync"

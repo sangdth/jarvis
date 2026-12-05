@@ -18,7 +18,7 @@ SELF_REPO = "jarvis"
 SELF_REPOS = frozenset({SELF_REPO, "brain"})
 
 # `BRAIN_HOME` selects the state directory; default `JARVIS_HOME/brain`,
-# falling back to the pre-merge `~/.config/superbrain` until `jarvis init` moves it. The Rust dashboard
+# falling back to the pre-merge `~/.config/superbrain` until `jarvis init` moves it. The web dashboard
 # (`apps/dashboard`) resolves the same variable so both processes always agree on paths.
 BRAIN_HOME = brain_home()
 
@@ -38,6 +38,8 @@ class Settings(EnvSettings):
     # every route (except `/health`) is guarded by constant-time token auth (`BRAIN_API_KEY` / `JARVIS_TOKEN`).
     brain_host: str = "0.0.0.0"
     brain_port: int = 8643
+    dashboard_host: str = "0.0.0.0"
+    dashboard_port: int = 8644
     # Empty unless `.env` or the shell names one: the token `jarvis` makes in the state home, by default_factory
     brain_api_key: str = Field(default_factory=brain_token)
 
@@ -104,10 +106,10 @@ class Settings(EnvSettings):
     t3_auto_start: bool = True
     t3_start_timeout_seconds: float = 10.0
     t3_max_run_seconds: int = 1800
-    # The whole monorepo before a self-upgrade lands: Python lint, types, tests and the canary, then Rust.
+    # The whole monorepo before a self-upgrade lands: Python lint, types, tests and the canary, then the web dashboard.
     self_upgrade_verify_cmd: str = (
         "uv run ruff check src apps packages tests && uv run mypy && uv run pytest && uv run jarvis self-check"
-        " && if command -v cargo >/dev/null 2>&1; then cargo test --quiet --manifest-path apps/dashboard/Cargo.toml; fi"
+        " && if command -v pnpm >/dev/null 2>&1; then pnpm --dir apps/dashboard check; fi"
     )
 
     @field_validator("home_dir", "projects_dir", "self_repo_dir", mode="before")
@@ -129,6 +131,18 @@ class Settings(EnvSettings):
     @property
     def endpoint_url(self) -> str:
         return f"http://{self.connect_host}:{self.brain_port}"
+
+    @property
+    def dashboard_connect_host(self) -> str:
+        """Loopback when bound to a wildcard address (`0.0.0.0` / `::`), otherwise `dashboard_host`."""
+        return "127.0.0.1" if self.dashboard_host in ("", "0.0.0.0", "::") else self.dashboard_host
+
+    @property
+    def dashboard_url(self) -> str:
+        host = self.dashboard_connect_host
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{self.dashboard_port}"
 
     @property
     def db_path(self) -> Path:

@@ -523,6 +523,10 @@ def test_voice_benchmarks_are_protected_from_workers() -> None:
         "apps/brain/src/brain/server.py",
         "apps/brain/src/brain/reconciler.py",
         "apps/brain/src/brain/upgrade.py",
+        "apps/dashboard/package.json",
+        "apps/dashboard/pnpm-lock.yaml",
+        "apps/dashboard/next.config.ts",
+        "apps/dashboard/lib/server/auth.ts",
         "apps/voice/src/jarvis_voice/remote_audio.py",
         "apps/voice/src/jarvis_voice/agent_tools.py",
         "packages/jarvis-core/src/jarvis_core/devices.py",
@@ -530,3 +534,5 @@ def test_voice_benchmarks_are_protected_from_workers() -> None:
         "packages/jarvis-core/src/jarvis_core/settings.py",
     ):
         assert critical in PROTECTED_SELF_PATHS
+    assert "Cargo.toml" not in PROTECTED_SELF_PATHS
+    assert "Cargo.lock" not in PROTECTED_SELF_PATHS

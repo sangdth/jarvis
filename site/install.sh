@@ -44,13 +44,13 @@ EOF
 chmod +x "$BIN_DIR/jarvis"
 "$BIN_DIR/jarvis" --version || true
 
-# The dashboard (`jarvis dashboard`) is the one Rust build. Build it when a toolchain is there; never block setup on it.
-if command -v cargo >/dev/null 2>&1; then
-  echo "Building the dashboard (jarvis dashboard)..."
-  (cd "$TARGET" && cargo build --release --workspace >/dev/null 2>&1) ||
-    echo "The dashboard did not build; \`jarvis dashboard\` will print what to run."
+# The web dashboard (`jarvis dashboard`) is built with pnpm when Node and pnpm are on PATH; never block setup on it.
+if command -v pnpm >/dev/null 2>&1; then
+  echo "Building the web dashboard (jarvis dashboard)..."
+  (cd "$TARGET" && pnpm --dir apps/dashboard install --frozen-lockfile >/dev/null 2>&1 && pnpm --dir apps/dashboard build >/dev/null 2>&1) ||
+    echo "The dashboard did not build; \`jarvis start\` tries again."
 else
-  echo "No Rust toolchain, so the dashboard is skipped: \`cargo build --release --workspace\` in $TARGET later."
+  echo "No pnpm on PATH, so the web dashboard is skipped: install Node + pnpm, then \`pnpm --dir apps/dashboard build\` in $TARGET."
 fi
 
 # The mac client app, served at /Jarvis.app.zip so another Mac can install it with one command.

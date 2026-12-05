@@ -3,8 +3,8 @@ Live telemetry bus for the Brain dashboard (`jarvis dashboard`).
 
 `TelemetryHub` is a dependency-free, in-memory ring buffer plus fan-out bus. The daemon publishes
 transient events here (HTTP inbound, reconciler phases, `board.ts` RPC calls, `pi` progress) that are
-useful *while they happen* but do not need to be written to `state.db`. The Ratatui dashboard
-subscribes over `GET /v1/telemetry/events` (SSE) and reads durable history straight from SQLite.
+useful *while they happen* but do not need to be written to `state.db`. The web dashboard
+subscribes over `GET /v1/telemetry/events` (SSE) and reads durable history from `/v1/board` and `/v1/traces`.
 
 Nothing in this module touches disk, so publishing is cheap and can never fail a worker run.
 """
@@ -16,7 +16,7 @@ import time
 from collections import deque
 from typing import Any, Callable
 
-# Event kinds emitted by the daemon. Keep in sync with `apps/dashboard/src/model.rs`.
+# Event kinds emitted by the daemon. Keep in sync with `apps/dashboard/lib/dashboard-store.ts`.
 EVENT_HTTP_INBOUND = "http.inbound"
 EVENT_HTTP_COMPLETED = "http.completed"
 EVENT_RUN_STATUS = "run.status"

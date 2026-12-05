@@ -549,37 +549,54 @@ print(json.dumps({{"role": "assistant", "content": f"Run {{count}}", "cost_usd":
         db.close()
 
 
-async def test_apply_self_upgrade_rebuilds_dashboard_when_rust_files_change(
+async def test_apply_self_upgrade_rebuilds_dashboard_when_dashboard_files_change(
     tmp_path: Path, monkeypatch: object
 ) -> None:
     import pytest
 
     assert isinstance(monkeypatch, pytest.MonkeyPatch)
     projects_dir, repo_dir, _ = await _init_brain_repo(tmp_path)
-    dash_src = repo_dir / "apps" / "dashboard" / "src"
-    dash_src.mkdir(parents=True, exist_ok=True)
-    (repo_dir / "apps" / "dashboard" / "Cargo.toml").write_text("[package]\nname = 'jarvis-dashboard'\n", encoding="utf-8")
-    (dash_src / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
-    for cmd in [["git", "add", "."], ["git", "commit", "-m", "dashboard edit"]]:
+    dash_dir = repo_dir / "apps" / "dashboard"
+    (dash_dir / "app").mkdir(parents=True, exist_ok=True)
+    (dash_dir / "package.json").write_text('{"name": "dashboard"}\n', encoding="utf-8")
+    (dash_dir / "app" / "page.tsx").write_text("export default function Page() { return null; }\n", encoding="utf-8")
+    for cmd in [["git", "add", "."], ["git", "commit", "-m", "dashboard init"]]:
+        proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(repo_dir))
+        await proc.wait()
+
+    # 1. Source-only change runs `pnpm --dir ... build` without reinstalling dependencies.
+    (dash_dir / "app" / "page.tsx").write_text("export default function Page() { return <main />; }\n", encoding="utf-8")
+    for cmd in [["git", "add", "."], ["git", "commit", "-m", "dashboard page edit"]]:
         proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(repo_dir))
         await proc.wait()
     proc = await asyncio.create_subprocess_exec(
         "git", "rev-parse", "HEAD", cwd=str(repo_dir), stdout=asyncio.subprocess.PIPE
     )
-    verified_sha = (await proc.communicate())[0].decode().strip()
-    proc = await asyncio.create_subprocess_exec("git", "reset", "--hard", "HEAD~1", cwd=str(repo_dir))
+    page_sha = (await proc.communicate())[0].decode().strip()
+
+    # 2. Dependency manifest change runs `pnpm --dir ... install --frozen-lockfile` then `build`.
+    (dash_dir / "package.json").write_text('{"name": "dashboard", "version": "0.2.0"}\n', encoding="utf-8")
+    for cmd in [["git", "add", "."], ["git", "commit", "-m", "dashboard deps edit"]]:
+        proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(repo_dir))
+        await proc.wait()
+    proc = await asyncio.create_subprocess_exec(
+        "git", "rev-parse", "HEAD", cwd=str(repo_dir), stdout=asyncio.subprocess.PIPE
+    )
+    deps_sha = (await proc.communicate())[0].decode().strip()
+
+    proc = await asyncio.create_subprocess_exec("git", "reset", "--hard", "HEAD~2", cwd=str(repo_dir))
     await proc.wait()
 
-    cargo_calls: list[tuple[str, ...]] = []
+    pnpm_calls: list[tuple[str, ...]] = []
     orig_exec = asyncio.create_subprocess_exec
 
     async def fake_exec(*args: object, **kwargs: object):
-        if args and str(args[0]) == "/fake/cargo":
-            cargo_calls.append(tuple(str(a) for a in args))
+        if args and str(args[0]) == "/fake/pnpm":
+            pnpm_calls.append(tuple(str(a) for a in args))
             return await orig_exec("true")
         return await orig_exec(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr("brain.reconciler.shutil.which", lambda name: "/fake/cargo" if name == "cargo" else None)
+    monkeypatch.setattr("brain.reconciler.shutil.which", lambda name: "/fake/pnpm" if name == "pnpm" else None)
     monkeypatch.setattr("brain.reconciler.asyncio.create_subprocess_exec", fake_exec)
 
     cfg = Settings(
@@ -591,11 +608,17 @@ async def test_apply_self_upgrade_rebuilds_dashboard_when_rust_files_change(
     db = BrainDB(cfg.db_path, cfg.allowed_repo_set)
     reconciler = Reconciler(db, cfg)
     try:
-        applied = await reconciler._apply_self_upgrade(repo_dir, verified_sha, "SG-9")
+        applied = await reconciler._apply_self_upgrade(repo_dir, page_sha, "SG-9")
         assert applied is True
-        assert len(cargo_calls) == 1
-        assert cargo_calls[0][:4] == ("/fake/cargo", "build", "--release", "--manifest-path")
-        assert cargo_calls[0][4].endswith("apps/dashboard/Cargo.toml")
+        assert pnpm_calls == [("/fake/pnpm", "--dir", str(dash_dir), "build")]
+
+        pnpm_calls.clear()
+        applied2 = await reconciler._apply_self_upgrade(repo_dir, deps_sha, "SG-10")
+        assert applied2 is True
+        assert pnpm_calls == [
+            ("/fake/pnpm", "--dir", str(dash_dir), "install", "--frozen-lockfile"),
+            ("/fake/pnpm", "--dir", str(dash_dir), "build"),
+        ]
     finally:
         await reconciler.stop()
         db.close()

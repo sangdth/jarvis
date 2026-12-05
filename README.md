@@ -8,10 +8,10 @@ Jarvis is an always-on voice harness built on **Pipecat**, **MLX Whisper**, **sh
 
 It listens continuously without a wake word and hands your requests to agents: coding to **T3 Code** (or **Claude Code** or **OpenCode** when you name it), everything else to **the brain** (`brain`), the daemon it runs alongside itself: goals, research, notes, email, calendar. It reads out their questions and approvals and retells each finished turn in plain words.
 
-Jarvis is one repository of three apps: the **voice layer** (`jarvis-voice`), the **brain** (`brain`, an
-always-on daemon that starts with the voice) and the **dashboard** (`jarvis-dashboard`, a Rust terminal UI over the
-brain). Python and Rust share the workspace and the state home, and the layout leaves room for a Go service or a
-React client without moving anything.
+Jarvis is one repository of four apps: the **voice layer** (`jarvis-voice`), the **brain** (`brain`, an
+always-on daemon that starts with the voice), the **dashboard** (`apps/dashboard`, a Next.js + Pipecat UI web console
+over the brain and voice telemetry), and **Connect** (`Jarvis.app`, SwiftUI). Python, TypeScript and Swift share the
+workspace and the state home.
 
 What it does:
 - **Can talk only with you.** The master check is on by default: Jarvis checks every sentence against your voice
@@ -48,7 +48,7 @@ Website: [sangdth.github.io/jarvis](https://sangdth.github.io/jarvis/) (source i
 | Memory                            | Mem0 + Qdrant + Ollama `bge-m3`             | `memory.py`           |
 | Goals, problems, overnight work   | `Reconciler` + `pi` workers in worktrees    | `reconciler.py`       |
 | Its own board, spend and approvals| SQLite WAL + one HTTP/SSE/WS gateway        | `server.py`           |
-| Seeing what it is doing           | Rust + Ratatui dashboard                    | `apps/dashboard/`     |
+| Seeing what it is doing           | Next.js + Pipecat UI web dashboard          | `apps/dashboard/`     |
 
 The voice files above are in [`apps/voice/src/jarvis_voice/`](apps/voice/src/jarvis_voice/); the brain's are in
 [`apps/brain/src/brain/`](apps/brain/src/brain/); the `jarvis` command itself is
@@ -59,17 +59,18 @@ The voice files above are in [`apps/voice/src/jarvis_voice/`](apps/voice/src/jar
 ```
 apps/voice/            jarvis-voice: Pipecat ear, speech check, executive model, agent watchers
 apps/brain/            brain: board (SQLite), reconciler, pi workers, the HTTP/SSE/WS gateway
-apps/dashboard/        jarvis-dashboard: the Ratatui dashboard (Rust)
+apps/dashboard/        Next.js + Pipecat UI web dashboard
+apps/connect/          Jarvis.app: one-button Mac mic/speaker client (SwiftUI)
 packages/jarvis-core/  the shared runtime home, .env settings base, tokens, SOUL.md
 src/jarvis/            the `jarvis` command: init, the launcher, and the supervisor that runs it all
 schemas/               the cross-language contracts (the gateway's HTTP/SSE/WS API)
 scripts/               the speech and routing benchmarks
 ```
 
-Each language keeps its own workspace: [uv](pyproject.toml) for Python, [Cargo](Cargo.toml) for Rust, and
-`pnpm-workspace.yaml` / `go.work` when a client or service in another language arrives. [justfile](justfile) is the
-one command runner (`just test`, `just lint`, `just build`), and [mise.toml](mise.toml) pins the toolchains. Each
-contract lives in one place, listed in [schemas/README.md](schemas/README.md).
+Each language keeps its own workspace: [uv](pyproject.toml) for Python and [pnpm](apps/dashboard/package.json) for the
+web dashboard. [justfile](justfile) is the one command runner (`just test`, `just lint`, `just build`), and
+[mise.toml](mise.toml) pins the toolchains. Each contract lives in one place, listed in
+[schemas/README.md](schemas/README.md).
 
 ---
 
@@ -81,8 +82,8 @@ curl -fsSL https://sangdth.github.io/jarvis/install.sh | sh
 ```
 The [script](site/install.sh) installs [uv](https://docs.astral.sh/uv/) if it is missing (which brings its own
 Python, leaving yours alone), clones this repository into `~/Projects/jarvis` (set `JARVIS_DIR` to change that),
-runs `uv sync`, and puts one tiny shim on your `PATH` that runs that checkout's `.venv`. If a Rust toolchain is
-present it also builds the dashboard (`jarvis dashboard`). Apple Silicon Macs only.
+runs `uv sync`, and puts one tiny shim on your `PATH` that runs that checkout's `.venv`. If `pnpm` is
+present it also builds the web dashboard (`jarvis dashboard`). Apple Silicon Macs only.
 
 **There is no release to wait for: the checkout is the runtime.** Nothing is packaged into a wheel and nothing is
 installed globally. Editing a file and running `jarvis start` is the whole update loop; so is `git pull` and
@@ -94,7 +95,7 @@ tokens — lives in `JARVIS_HOME`, which is the checkout itself unless you set `
 state and secrets never enter history.
 
 **Developing Jarvis:** clone it, `uv sync`, `uv run jarvis`. Same code, same state folder, no separate "dev mode";
-`uv run pytest` and `cargo test --workspace` cover the whole monorepo. One Jarvis listens per machine: a second one
+`uv run pytest` and `pnpm --dir apps/dashboard check` cover the whole monorepo. One Jarvis listens per machine: a second one
 stops at startup with "Jarvis is already running (pid ...)".
 
 ### 2. Set Up Jarvis
@@ -198,7 +199,7 @@ jarvis remind "check the pull requests" in 30m
 jarvis schedule --every "0 8 * * 1-5" --title "Morning PRs" --prompt "check the pull requests"
 jarvis timers                             # follow-ups and schedules (`timers cancel <id>`)
 jarvis mode AUTONOMOUS                    # or ASSIST: pause background work
-jarvis dashboard                          # live dashboard: tasks, attempts, spend, telemetry (cargo build first)
+jarvis dashboard                          # open the live web dashboard: tasks, attempts, spend, telemetry
 jarvis start                              # sync, rebuild, relaunch the 24/7 service and open the dashboard
 ```
 

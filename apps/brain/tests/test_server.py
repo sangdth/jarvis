@@ -410,8 +410,45 @@ async def test_the_gateway_probe_status_board_tasks_and_restart(tmp_path: Path) 
         assert [t["id"] for t in listed["tasks"]] == ["PRB-1"]
 
         # 4. The full board in one body, so a remote dashboard needs no SQLite access.
+        db.finish_attempt(
+            task_id="PRB-1",
+            role="builder",
+            summary="First pass",
+            outcome="failed_verify",
+            thread_id="thr-42",
+            notify_owner=False,
+        )
+        db.save_skill(
+            slug="flaky-fix",
+            name="flaky-fix",
+            description="Fix flaky tests",
+            content="v1 body",
+            lesson="lesson 1",
+            evidence_attempt_ids=[1],
+        )
+        db.save_skill(
+            slug="flaky-fix",
+            name="flaky-fix",
+            description="Fix flaky tests",
+            content="v2 body",
+            lesson="lesson 2",
+            evidence_attempt_ids=[1],
+        )
         board = await (await client.get("/v1/board", headers=headers)).json()
         assert board["tasks"][0]["id"] == "PRB-1"
+        assert board["tasks"][0]["runner"] == "pi"
+        assert "thread_id" in board["tasks"][0]
+        assert board["attempts"][0]["thread_id"] == "thr-42"
+        assert board["skills"][0]["previous_content"] == "v1 body"
+        assert board["counts"] == {
+            "tasks": 1,
+            "attempts": 1,
+            "skills_active": 1,
+            "skills_total": 1,
+            "outbox_queued": 0,
+            "approvals_queued": 0,
+        }
+        assert board["db_health"]["db_bytes"] > 0 and board["db_health"]["page_size"] > 0
         assert "state" in board and "attempts" in board and "outbox" in board
 
         # 5. Mode switching, and a refused value.

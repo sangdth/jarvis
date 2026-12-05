@@ -20,8 +20,7 @@ dependencies = [
 jarvis = "jarvis.cli:main"
 
 [tool.uv.workspace]
-# Native workspaces per ecosystem: `uv` here, `Cargo.toml` for Rust, `pnpm-workspace.yaml`/`go.work`
-# when a client or a service in another language arrives. Nothing outside `members` is installed.
+# Native workspaces per ecosystem: `uv` here, `pnpm` in `apps/dashboard/`. Nothing outside `members` is installed.
 members = ["apps/brain", "apps/voice", "packages/jarvis-core"]
 
 [tool.uv.sources]

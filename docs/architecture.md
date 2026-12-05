@@ -2,30 +2,33 @@
 
 ## 0. Four apps, one repository
 
-| App         | Package / binary          | Job                                                  | Where             |
-| :---------- | :------------------------ | :--------------------------------------------------- | :---------------- |
-| Voice layer | `jarvis-voice` (Python)   | hears, checks speech, talks, drives agents           | `apps/voice/`     |
-| Brain       | `brain` (Python)          | board, reconciler, `pi` workers, HTTP/SSE/WS gateway | `apps/brain/`     |
-| Dashboard   | `jarvis-dashboard` (Rust) | fullscreen board, attempts, spend, live telemetry    | `apps/dashboard/` |
-| Connect     | `Jarvis.app` (SwiftUI)    | one-button Mac mic/speaker client                    | `apps/connect/`   |
+| App         | Package / binary             | Job                                                  | Where             |
+| :---------- | :--------------------------- | :--------------------------------------------------- | :---------------- |
+| Voice layer | `jarvis-voice` (Python)      | hears, checks speech, talks, drives agents           | `apps/voice/`     |
+| Brain       | `brain` (Python)             | board, reconciler, `pi` workers, HTTP/SSE/WS gateway | `apps/brain/`     |
+| Dashboard   | `dashboard` (Next.js)        | web console: flow, x-ray, board, spend, telemetry    | `apps/dashboard/` |
+| Connect     | `Jarvis.app` (SwiftUI)       | one-button Mac mic/speaker client                    | `apps/connect/`   |
 
 `packages/jarvis-core` holds what the apps share: `REPO_ROOT` and `JARVIS_HOME`, `.env` settings, tokens, paired
 devices, project discovery, question mapping, and `SOUL.md`. `src/jarvis` is the `jarvis` CLI and supervisor that
 starts, stops, and talks to the stack.
 
-The checkout is the runtime. `jarvis` runs the brain and the voice in one process on this checkout; `jarvis start` runs
-`uv sync`, rebuilds the two optional compiled artifacts (`jarvis-dashboard` with `cargo` and `Jarvis.app` with
-`swiftc`), and relaunches launchd. One aiohttp app on `BRAIN_HOST:BRAIN_PORT` (default `0.0.0.0:8643`) is the only
-network surface: the brain's API, dashboard telemetry, operator routes (`/v1/status`, `/v1/board`, `/v1/tasks`,
+The checkout is the runtime. `jarvis` runs the brain, the voice, and the built Next.js dashboard together on this
+checkout; `jarvis start` runs `uv sync`, rebuilds the two optional artifacts (`apps/dashboard` with `pnpm` and
+`Jarvis.app` with `swiftc`), and relaunches launchd. One aiohttp app on `BRAIN_HOST:BRAIN_PORT` (default `0.0.0.0:8643`)
+is the gateway surface: the brain's API, dashboard telemetry, operator routes (`/v1/status`, `/v1/board`, `/v1/tasks`,
 `/v1/mode`, `/v1/traces`, `/v1/restart`), and remote audio (`/ws`, `/client.py`, `/Jarvis.app.zip`, `/install-app`).
-Unauthenticated routes are limited to `/health` and the client bootstrap (`/client.py`, `/Jarvis.app.zip`,
+The Next.js BFF server on `DASHBOARD_HOST:DASHBOARD_PORT` (default `0.0.0.0:8644`) authenticates browsers with an
+`HttpOnly` HMAC cookie (`jarvis_dash_session`) and proxies loopback calls to `:8643` without exposing `brain_token` to
+client scripts, while `:8643` continues rejecting browser `Origin` headers.
+Unauthenticated routes on `:8643` are limited to `/health` and the client bootstrap (`/client.py`, `/Jarvis.app.zip`,
 `/install-app`, `POST /v1/pair/request`, `POST /v1/pair`). Paired device secrets (`JARVIS_HOME/devices.json`) work only
 on `GET /v1/status` and `/ws`. Every other route requires the owner token (`BRAIN_API_KEY` or `JARVIS_HOME/brain_token`;
 on `/ws`, `REMOTE_TOKEN` overrides the shared token when set). One machine, one board, one SQLite writer, and one client
 at a time on the mic.
 
-Each language keeps its native workspace (`uv`, `cargo`; `pnpm`/`go.work` when a client or service in another
-language arrives), so a new app is a folder and a workspace line. Cross-language contracts live in `schemas/`.
+Each language keeps its native workspace (`uv`, `pnpm`), so a new app is a folder and a workspace line.
+Cross-language contracts live in `schemas/`.
 
 ## 1. Core Requirements
 
@@ -84,7 +87,7 @@ flowchart LR
         REC -->|"one `pi` worker per repo"| WT["Worktree brain/task_id"]
         WT -->|"verify_cmd, then push (never merge)"| SB
         SRV["HTTP/SSE/WS :8643"] --- SB
-        DASH["Jarvis dashboard (Rust)"] -->|"read-only state.db + /v1/telemetry"| SB
+        DASH["Jarvis web dashboard (Next.js :8644)"] -->|"BFF /v1/board + /v1/telemetry"| SRV
     end
 
     BC -->|"POST /v1/runs, GET /v1/runs/:id/events"| SRV
@@ -285,7 +288,7 @@ ignores `session` and `project`.
 
 ### Dashboard and Connect
 
-- **Dashboard (`apps/dashboard/`):** Rust + Ratatui fullscreen UI (`db.rs`, `http.rs`, `app.rs`, `ui/*.rs`). Details in
-  `apps/dashboard/README.md`.
+- **Dashboard (`apps/dashboard/`):** Next.js + Pipecat UI web console (`lib/server/`, `app/api/`, `components/dashboard/`).
+  Details in `apps/dashboard/README.md`.
 - **Connect (`apps/connect/`):** SwiftUI Mac mic/speaker app (`JarvisApp.swift`, `AppModel.swift`, `ApiClient.swift`,
   `AudioRelay.swift`, `build.sh`). Details in `apps/connect/README.md`.

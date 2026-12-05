@@ -2514,3 +2514,30 @@ class BrainDB:
             status=row["status"],
             created_at=str(row["created_at"]),
         )
+
+    def db_health(self) -> dict[str, int]:
+        """SQLite file sizes and page counts for the dashboard's DB health view."""
+        def _size(p: Path) -> int:
+            try:
+                return p.stat().st_size
+            except OSError:
+                return 0
+
+        def _pragma(name: str) -> int:
+            row = self._conn.execute(f"PRAGMA {name}").fetchone()
+            return int(row[0]) if row is not None else 0
+
+        wal_path = Path(f"{self.db_path}-wal")
+        shm_path = Path(f"{self.db_path}-shm")
+        with self._lock:
+            page_count = _pragma("page_count")
+            freelist_count = _pragma("freelist_count")
+            page_size = _pragma("page_size")
+        return {
+            "db_bytes": _size(self.db_path),
+            "wal_bytes": _size(wal_path),
+            "shm_bytes": _size(shm_path),
+            "page_count": page_count,
+            "freelist_count": freelist_count,
+            "page_size": page_size,
+        }

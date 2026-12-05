@@ -18,8 +18,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import hashlib
+import hmac
 import json
 import os
+import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -33,7 +37,6 @@ from jarvis_core.home import (
     IPC_HOME,
     JARVIS_HOME,
     REPO_ROOT,
-    brain_home,
     brain_token,
     git_version,
     rollback_if_last_good,
@@ -79,7 +82,7 @@ over the network (one HTTP/SSE/WebSocket server, one token):
                   a recurring check; add `--action task` to queue board work instead
 
 once:
-  dashboard       open the dashboard (the Rust dashboard, built from this checkout)
+  dashboard       open the web dashboard in your browser (prints URL over SSH)
   init            set up the state home, keys and personality
   enroll          learn a new owner voice through a short chat (pauses the running service)
   --version       the running checkout's branch and commit
@@ -303,21 +306,61 @@ def follow_logs() -> None:
 # --------------------------------------------------------------------------------------------------------------
 # The dashboard
 # --------------------------------------------------------------------------------------------------------------
+def dashboard_stale(root: Path | None = None) -> bool:
+    """True when `apps/dashboard/.next/BUILD_ID` is missing or older than `apps/dashboard` sources."""
+    base = root if root is not None else (workspace_root() or REPO_ROOT)
+    dash_dir = base / "apps" / "dashboard"
+    build_id = dash_dir / ".next" / "BUILD_ID"
+    if not build_id.is_file():
+        return True
+    built_at = build_id.stat().st_mtime
+    inputs: list[Path] = [
+        dash_dir / "package.json",
+        dash_dir / "pnpm-lock.yaml",
+        dash_dir / "next.config.ts",
+        dash_dir / "tsconfig.json",
+    ]
+    for folder in ("app", "components", "hooks", "lib"):
+        sub = dash_dir / folder
+        if sub.is_dir():
+            inputs.extend(p for p in sub.rglob("*") if p.is_file())
+    return any(p.is_file() and p.stat().st_mtime > built_at for p in inputs)
+
+
 def build_dashboard() -> None:
-    """Build `jarvis-dashboard` (`cargo build --release --workspace`) from this checkout."""
-    import shutil
+    """Build the Next.js web dashboard (`apps/dashboard`) from this checkout."""
+    from jarvis.supervisor import find_node, find_pnpm
 
     root = workspace_root()
-    if root is None or not (root / "Cargo.toml").is_file():
+    if root is None:
         return
-    fallback = Path("~/.cargo/bin/cargo").expanduser()
-    cargo = shutil.which("cargo") or (str(fallback) if fallback.is_file() else None)
-    if cargo is None:
-        print("`cargo` is not on PATH; skipping the dashboard build.")
+    dash_dir = root / "apps" / "dashboard"
+    if not (dash_dir / "package.json").is_file():
         return
-    proc = subprocess.run([cargo, "build", "--release", "--workspace"], cwd=str(root))
+    pnpm = find_pnpm()
+    if pnpm is None:
+        print("`pnpm` is not on PATH; skipping the dashboard build.")
+        return
+    env = dict(os.environ)
+    if (node := find_node()) is not None:
+        node_dir = str(Path(node).parent)
+        parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+        if node_dir not in parts:
+            env["PATH"] = os.pathsep.join([node_dir, *parts])
+    if not (dash_dir / "node_modules").is_dir():
+        install = subprocess.run(
+            [pnpm, "--dir", str(dash_dir), "install", "--frozen-lockfile"],
+            cwd=str(root),
+            env=env,
+        )
+        if install.returncode != 0:
+            sys.exit(
+                "`pnpm --dir apps/dashboard install --frozen-lockfile` failed; "
+                "the running code was not restarted."
+            )
+    proc = subprocess.run([pnpm, "--dir", str(dash_dir), "build"], cwd=str(root), env=env)
     if proc.returncode != 0:
-        sys.exit("`cargo build --release --workspace` failed; the running code was not restarted.")
+        sys.exit("`pnpm --dir apps/dashboard build` failed; the running code was not restarted.")
 
 
 def build_mac_app() -> None:
@@ -336,64 +379,75 @@ def build_mac_app() -> None:
         print("The mac client did not build; `/Jarvis.app.zip` keeps serving the last bundle.", file=sys.stderr)
 
 
-def dashboard_binary() -> Path | None:
-    """The built `jarvis-dashboard`: a cargo `target/` in this checkout, or PATH."""
-    import shutil
-
-    root = workspace_root()
-    if root is not None:
-        candidates = [root / "target" / profile / "jarvis-dashboard" for profile in ("release", "debug")]
-        candidates += [root / "apps" / "dashboard" / "target" / profile / "jarvis-dashboard" for profile in ("release", "debug")]
-        if built := next((path for path in candidates if path.is_file()), None):
-            return built
-    if found := shutil.which("jarvis-dashboard"):
-        return Path(found)
-    return None
+def mint_dashboard_ticket(secret: str, ttl_s: int = 30) -> str:
+    """Mint a short-lived single-use HMAC bootstrap ticket for local browser sign-in."""
+    exp = int(time.time()) + ttl_s
+    nonce = secrets.token_hex(16)
+    sig = hmac.new(
+        secret.encode("utf-8"),
+        f"ticket:{exp}:{nonce}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{exp}.{nonce}.{sig}"
 
 
-def dashboard_stale(binary: Path, root: Path | None = None) -> bool:
-    """True when `apps/dashboard` sources or workspace Cargo files are newer than the built `jarvis-dashboard`."""
-    base = root if root is not None else workspace_root()
-    if base is None or not binary.is_file():
+def _dashboard_answering(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
         return False
-    built_at = binary.stat().st_mtime
-    inputs = [
-        base / "Cargo.toml",
-        base / "Cargo.lock",
-        base / "apps" / "dashboard" / "Cargo.toml",
-        *(base / "apps" / "dashboard").rglob("*.rs"),
-    ]
-    return any(p.is_file() and p.stat().st_mtime > built_at for p in inputs)
 
 
 def run_dashboard(args: list[str]) -> int:
-    binary = dashboard_binary()
-    if binary is None:
-        build_dashboard()
-        binary = dashboard_binary()
-    if binary is None:
-        print("`jarvis dashboard` needs the dashboard built first:", file=sys.stderr)
-        print("  cargo build --release --workspace", file=sys.stderr)
+    from brain.config import settings
+    from jarvis_core.net import advertised_hosts
+
+    del args
+    connect_host = settings.dashboard_connect_host
+    port = settings.dashboard_port
+    local_base = settings.dashboard_url
+    hosts = advertised_hosts()
+    lan_url = f"http://{hosts[0]}:{port}" if hosts else local_base
+    headless = "SSH_CONNECTION" in os.environ or not sys.stdout.isatty() or sys.platform != "darwin"
+
+    answering = _dashboard_answering(connect_host, port)
+    daemon_up = False
+    if not answering:
+        daemon_up = launchd_loaded() or lock_owner() is not None
+        if daemon_up:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                time.sleep(0.2)
+                if _dashboard_answering(connect_host, port):
+                    answering = True
+                    break
+
+    if not answering:
+        if dashboard_stale():
+            build_dashboard()
+        if daemon_up:
+            print(f"Dashboard is not running. Start Jarvis with `jarvis start`, then open {lan_url}")
+            return 0
+        if headless:
+            print(f"Dashboard is not running. Start Jarvis with `jarvis start`, then open {lan_url}")
+            return 1
+        print("Jarvis is not running (`jarvis start`). Or run `pnpm --dir apps/dashboard dev`.")
         return 1
-    if not sys.stdout.isatty():
-        # `jarvis start` over ssh: there is no terminal for a fullscreen dashboard, and a nonzero exit here would make a
-        # restart that worked look like it failed.
-        print("Jarvis is up. Run `jarvis dashboard` in a terminal to watch the board.")
+
+    if headless:
+        print(f"Dashboard: {lan_url}")
         return 0
-    if dashboard_stale(binary):
-        build_dashboard()
-        binary = dashboard_binary() or binary
-    # The dashboard defaults to an installed home; hand it the one this process runs on, token included.
-    env = dict(os.environ)
-    env["JARVIS_HOME"] = str(JARVIS_HOME)
-    env.setdefault("BRAIN_HOME", str(brain_home()))
-    # The owner token, the same one this CLI sends: `jarvis dashboard` now reads the telemetry stream, and `.env` wins
-    # over brain_token() there, so handing it brain_token() alone would be a 401 for a checkout with its own key.
-    env["BRAIN_API_KEY"] = token()
-    try:
-        return subprocess.call([str(binary), *args], env=env)
-    except KeyboardInterrupt:
-        return 130
+
+    tok = token()
+    target_url = (
+        f"{local_base}/api/auth/callback?ticket={mint_dashboard_ticket(tok)}"
+        if tok
+        else local_base
+    )
+    subprocess.run(["open", target_url], check=False)
+    print(f"Opened {local_base} (LAN/Tailscale: {lan_url})")
+    return 0
 
 
 # --------------------------------------------------------------------------------------------------------------

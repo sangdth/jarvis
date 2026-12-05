@@ -83,8 +83,10 @@ PROTECTED_SELF_PATHS = {
     # the workspace and its locks: a change here alters everyone's toolchain and dependencies
     "pyproject.toml",
     "uv.lock",
-    "Cargo.toml",
-    "Cargo.lock",
+    "apps/dashboard/package.json",
+    "apps/dashboard/pnpm-lock.yaml",
+    "apps/dashboard/next.config.ts",
+    "apps/dashboard/lib/server/auth.ts",
     # what runs the workers, authenticates callers, and lets code write anywhere
     "apps/brain/src/brain/config.py",
     "apps/brain/src/brain/reconciler.py",
@@ -1034,7 +1036,7 @@ class Reconciler:
             "('jarvis', 'the brain', 'your code', 'your dashboard', 'brain'), call `upsert_task` with "
             "`repo='jarvis'`, `kind='problem'` (for bugs/complaints) or `kind='goal'` "
             "(for new features/upgrades), `mode='ASSIST'`, a deterministic `verify_cmd` "
-            "(e.g. 'uv run pytest', or 'cargo test --manifest-path apps/dashboard/Cargo.toml' for dashboard work "
+            "(e.g. 'uv run pytest', or 'pnpm --dir apps/dashboard check' for dashboard work "
             "under `apps/dashboard/`), and `ready=true` so Brain immediately builds, verifies, and restarts itself. "
             "Reply in 1-2 concise sentences suitable to be spoken aloud."
         )
@@ -1922,6 +1924,7 @@ class Reconciler:
             home_dir=self.cfg.home_dir,
             allow_read_traces=(role == "improver"),
             brain_port=self.cfg.brain_port,
+            dashboard_port=self.cfg.dashboard_port,
             enabled=self.cfg.sandbox_enabled,
         )
 
@@ -2194,6 +2197,7 @@ class Reconciler:
             notes_dir=self.cfg.notes_dir,
             home_dir=self.cfg.home_dir,
             brain_port=self.cfg.brain_port,
+            dashboard_port=self.cfg.dashboard_port,
             enabled=self.cfg.sandbox_enabled,
         )
         env = self._build_sandbox_env(scout_session_dir)
@@ -2269,6 +2273,7 @@ class Reconciler:
             home_dir=self.cfg.home_dir,
             allow_read_held_out=allow_read_held_out,
             brain_port=self.cfg.brain_port,
+            dashboard_port=self.cfg.dashboard_port,
             enabled=self.cfg.sandbox_enabled,
         )
         env = self._build_sandbox_env(session_dir)
@@ -2859,23 +2864,32 @@ class Reconciler:
                     details={"reason": "uv_sync_failed", "output": detail},
                 )
                 return False
-        rust_changed = any(
-            p in ("Cargo.toml", "Cargo.lock") or p.startswith("apps/dashboard/")
-            for p in changed
-        )
-        cargo_exe = shutil.which("cargo")
-        if rust_changed and cargo_exe:
-            cargo_proc = await asyncio.create_subprocess_exec(
-                cargo_exe,
+        dashboard_changed = any(p.startswith("apps/dashboard/") for p in changed)
+        pnpm_exe = shutil.which("pnpm")
+        if dashboard_changed and pnpm_exe:
+            dash_dir = str(repo_dir / "apps" / "dashboard")
+            if any(p in ("apps/dashboard/package.json", "apps/dashboard/pnpm-lock.yaml") for p in changed):
+                install_proc = await asyncio.create_subprocess_exec(
+                    pnpm_exe,
+                    "--dir",
+                    dash_dir,
+                    "install",
+                    "--frozen-lockfile",
+                    cwd=str(repo_dir),
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                await install_proc.wait()
+            build_proc = await asyncio.create_subprocess_exec(
+                pnpm_exe,
+                "--dir",
+                dash_dir,
                 "build",
-                "--release",
-                "--manifest-path",
-                str(repo_dir / "apps" / "dashboard" / "Cargo.toml"),
                 cwd=str(repo_dir),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            await cargo_proc.wait()
+            await build_proc.wait()
         connect_script = repo_dir / "apps" / "connect" / "build.sh"
         if sys.platform == "darwin" and connect_script.is_file() and shutil.which("swiftc"):
             connect_proc = await asyncio.create_subprocess_exec(
